@@ -8,6 +8,8 @@ export interface LinkedAccount {
 	userId: string;
 	linkedAt: number;
 	auto: boolean;
+	/** Proxy riêng người dùng nhập, dùng cho mọi request của tài khoản này. */
+	proxy?: string;
 }
 
 interface StoreFile {
@@ -60,6 +62,17 @@ export function linkAccount(
 		auto: false,
 	};
 	store.users[discordUserId] = account;
+	write(store);
+	return account;
+}
+
+/** Gắn hoặc gỡ proxy riêng cho tài khoản của một người dùng Discord. */
+export function setAccountProxy(discordUserId: string, proxy: string | null): LinkedAccount | undefined {
+	const store = readStore();
+	const account = store.users[discordUserId];
+	if (!account) return undefined;
+	if (proxy) account.proxy = proxy;
+	else delete account.proxy;
 	write(store);
 	return account;
 }

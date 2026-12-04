@@ -5,6 +5,7 @@ import { API } from '../core/constants';
 import { withGate, gatePenalize } from '../core/gate';
 import { egressFor, noteEgressFailure } from '../core/affinity';
 import { activeProxy } from '../core/egressSwitch';
+import { personalProxy } from '../core/personalProxy';
 import type { QuestListResponse, QuestShape } from '../core/interface';
 
 const DISCORD_API = API;
@@ -385,7 +386,9 @@ export async function discordFetch(
 
 	// Đang đổi IP (như VPN) thì mọi request của tài khoản đi đúng proxy đang gán,
 	// không xen IP cũ vào giữa.
-	const pinned = forcedProxy ?? activeProxy(tokenId) ?? undefined;
+	// Thứ tự ưu tiên: proxy chỉ định cho request này → proxy của phiên đang đổi IP →
+	// proxy riêng người dùng nhập → đi thẳng.
+	const pinned = forcedProxy ?? activeProxy(tokenId) ?? personalProxy(tokenId) ?? undefined;
 	const egress = pinned ? { key: pinned, proxyUrl: pinned } : await egressFor(tokenId);
 
 	const send = async (): Promise<Response> => {
