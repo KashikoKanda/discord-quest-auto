@@ -10,6 +10,7 @@
 
 import http from 'node:http';
 import { authorizeUrl, exchangeAndProbe, resultPage } from './oauthProbe';
+import { finishRun, pullRun, secretMatches } from './workerBridge';
 import https from 'node:https';
 
 const PING_EVERY_MS = 3 * 60 * 1000;
@@ -65,6 +66,53 @@ export function startKeepAlive(options: KeepAliveOptions): { stop: () => void } 
 			}
 			res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
 			res.end(resultPage(result));
+			return;
+		}
+
+		// Job của GitHub Actions lấy token và báo kết quả; mọi route đều cần WORKER_SECRET.
+		if (url.pathname === '/worker/pull') {
+			if (!secretMatches(req.headers['x-worker-key'] as string | undefined)) {
+				res.writeHead(401, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify({ error: 'unauthorized' }));
+				return;
+			}
+			const runId = url.searchParams.get('run') ?? '';
+			const run = pullRun(runId);
+			if (!run) {
+				res.writeHead(404, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify({ error: 'run không tồn tại' }));
+				return;
+			}
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify({ token: run.token, username: run.username, total: run.total }));
+			return;
+		}
+
+		if (url.pathname === '/worker/report' && req.method === 'POST') {
+			if (!secretMatches(req.headers['x-worker-key'] as string | undefined)) {
+				res.writeHead(401, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify({ error: 'unauthorized' }));
+				return;
+			}
+			let raw = '';
+			for await (const chunk of req) raw += chunk;
+			let payload: Record<string, unknown> = {};
+			try {
+				payload = JSON.parse(raw) as Record<string, unknown>;
+			} catch {
+				res.writeHead(400, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify({ error: 'body không phải JSON' }));
+				return;
+			}
+			const result = await finishRun({
+				run_id: String(payload.run_id ?? ''),
+				status: payload.status === 'failed' ? 'failed' : 'done',
+				quests_done: Number(payload.quests_done ?? 0) || 0,
+				quests_total: Number(payload.quests_total ?? 0) || undefined,
+				note: payload.note ? String(payload.note) : undefined,
+			});
+			res.writeHead(result.ok ? 200 : 404, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify(result));
 			return;
 		}
 

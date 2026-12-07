@@ -1,0 +1,94 @@
+name: Quest run (bot dispatch)
+
+# Bot đẩy job này bằng repository_dispatch (event_type: quest-run) sau khi người dùng
+# dán token vào lệnh /quest. Token KHÔNG nằm trong input của workflow vì repo public:
+# job gọi ngược về bot để lấy token bằng WORKER_SECRET, chạy xong báo kết quả rồi bot
+# xoá phiên. Không ghi token xuống đĩa, không đưa vào artifact.
+
+on:
+  repository_dispatch:
+    types: [quest-run]
+
+permissions:
+  contents: read
+
+# Mỗi lần chạy là một phiên riêng, không gộp vào nhau.
+concurrency:
+  group: quest-run-${{ github.event.client_payload.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    name: Chạy quest cho một token
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RUN_ID: ${{ github.event.client_payload.run_id }}
+      BOT_URL: ${{ vars.BOT_URL }}
+      WORKER_SECRET: ${{ secrets.WORKER_SECRET }}
+    steps:
+      - name: Lấy mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Cài Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Cài thư viện
+        run: npm ci
+
+      - name: Lấy token từ bot
+        id: pull
+        run: |
+          set -euo pipefail
+          if [ -z "$BOT_URL" ] || [ -z "$WORKER_SECRET" ] || [ -z "$RUN_ID" ]; then
+            echo "::error::Thiếu BOT_URL (variable), WORKER_SECRET (secret) hoặc run_id."
+            exit 1
+          fi
+          umask 077
+          RESP=$(curl -fsS -H "x-worker-key: $WORKER_SECRET" "$BOT_URL/worker/pull?run=$RUN_ID")
+          TOKEN=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Bot không trả token cho run này."
+            exit 1
+          fi
+          # Che trong log và chỉ để trong file tạm 600, xoá ở bước cuối.
+          echo "::add-mask::$TOKEN"
+          printf '%s' "$TOKEN" > "$RUNNER_TEMP/token"
+          echo "đã nhận token cho run $RUN_ID"
+
+      - name: Chạy quest
+        id: run
+        run: |
+          set -uo pipefail
+          mkdir -p logs
+          TOKEN=$(cat "$RUNNER_TEMP/token")
+          npx tsx bot.ts run --token="$TOKEN" --gap=10 --log=logs/quest.log 2>&1 | tee -a logs/quest.log
+          STATUS=${PIPESTATUS[0]}
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+
+      - name: Đếm kết quả
+        id: count
+        if: always()
+        run: |
+          set -uo pipefail
+          DONE=$(grep -c "Xong quest" logs/quest.log 2>/dev/null || true)
+          echo "done=${DONE:-0}" >> "$GITHUB_OUTPUT"
+
+      - name: Báo kết quả về bot
+        if: always()
+        run: |
+          set -uo pipefail
+          STATUS=${{ steps.run.outputs.status }}
+          DONE=${{ steps.count.outputs.done }}
+          if [ "${STATUS:-1}" = "0" ]; then STATE=done; else STATE=failed; fi
+          NOTE=$(tail -n 3 logs/quest.log 2>/dev/null | tr '\n' ' ' | cut -c1-600 || true)
+          curl -fsS -X POST -H "x-worker-key: $WORKER_SECRET" -H 'Content-Type: application/json' \
+            -d "{\"run_id\":\"$RUN_ID\",\"status\":\"$STATE\",\"quests_done\":${DONE:-0},\"note\":\"${NOTE}\"}" \
+            "$BOT_URL/worker/report" || echo "không báo được về bot"
+
+      - name: Xoá token khỏi runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/token"
