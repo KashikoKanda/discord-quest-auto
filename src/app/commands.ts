@@ -6,8 +6,7 @@ import { logger } from '../core/logger';
 import type { CommandName, GatewayInteraction } from './interface';
 import { editOriginal, editOriginalWithFile, EPHEMERAL, followUp, replyInteraction } from './rest';
 import { handleHiddenButton, isHiddenButton, rememberHidden, sendHiddenPage } from './hiddenView';
-import { getAccount, linkAccount, setAccountProxy, setAuto, unlinkAccount } from './store';
-import { clearPersonalProxy, maskProxy, normalizeProxyUrl, setPersonalProxy, testProxy } from '../core/personalProxy';
+import { getAccount, linkAccount, setAuto, unlinkAccount } from './store';
 
 export const commandDefs = [
 	{ name: 'help', description: 'Cách dùng bot quest', type: 1 },
@@ -48,19 +47,9 @@ export const commandDefs = [
 	},
 	{
 		name: 'proxy',
-		description: 'Proxy riêng của bạn, hoặc xem danh sách proxy của bot',
+		description: 'Xem danh sách proxy đang dùng',
 		type: 1,
 		options: [
-			{
-				name: 'go',
-				description: 'Đặt hoặc gỡ proxy riêng cho tài khoản của bạn',
-				type: 3,
-				required: false,
-				choices: [
-					{ name: 'Đặt proxy riêng', value: 'set' },
-					{ name: 'Gỡ proxy riêng', value: 'clear' },
-				],
-			},
 			{
 				name: 'reload',
 				description: 'Tải lại danh sách ngay',
@@ -93,7 +82,6 @@ export const commandDefs = [
 ] as const;
 
 const LINK_MODAL = 'quest_link_modal';
-const PROXY_MODAL = 'quest_proxy_modal';
 
 function bar(percent: number): string {
 	const filled = Math.max(0, Math.min(10, Math.round(percent / 10)));
@@ -192,100 +180,6 @@ async function streamRun(interaction: GatewayInteraction, tokenId: string, quest
 	await editOriginal(interaction.token, {
 		embeds: [embed('Vẫn đang chạy', 'Lượt này lâu hơn dự kiến. Xem tiến trình bằng `/status`.', 0xfaa61a)],
 	});
-}
-
-/**
- * `/proxy go:Đặt proxy riêng` mở modal để dán proxy; `go:Gỡ` thì xoá.
- * Proxy của mỗi người chỉ ảnh hưởng tài khoản của chính họ.
- */
-async function handleProxyCommand(interaction: GatewayInteraction, action: string): Promise<void> {
-	const discordUserId = userIdOf(interaction);
-	if (!discordUserId) return;
-
-	const account = getAccount(discordUserId);
-	if (!account) {
-		await say(interaction, 'Chưa liên kết', 'Dùng `/link` để dán token trước đã.', 0xfaa61a);
-		return;
-	}
-
-	if (action === 'clear') {
-		setAccountProxy(discordUserId, null);
-		clearPersonalProxy(account.tokenId);
-		await say(
-			interaction,
-			'Đã gỡ proxy riêng',
-			'Tài khoản này lại chạy từ IP của bot. Quest khoá vùng có thể bị Discord từ chối.',
-			0x57f287,
-		);
-		return;
-	}
-
-	// Modal: ô nhập proxy, giữ kín trong tin nhắn riêng tư.
-	await replyInteraction(interaction.id, interaction.token, {
-		type: 9,
-		data: {
-			custom_id: PROXY_MODAL,
-			title: 'Proxy riêng của bạn',
-			components: [
-				{
-					type: 1,
-					components: [
-						{
-							type: 4,
-							custom_id: 'proxy_url',
-							label: 'host:port:user:pass hoặc http://user:pass@host:port',
-							style: 1,
-							min_length: 8,
-							max_length: 300,
-							required: true,
-							placeholder: 'vn1.example.com:8080:user:pass',
-						},
-					],
-				},
-			],
-		},
-	}).catch(() => null);
-}
-
-/** Nhận proxy từ modal, thử thật rồi mới lưu. */
-async function handleProxyModal(interaction: GatewayInteraction): Promise<void> {
-	const discordUserId = userIdOf(interaction);
-	if (!discordUserId) return;
-
-	const account = getAccount(discordUserId);
-	if (!account) return;
-
-	const raw = interaction.data?.components?.[0]?.components?.[0]?.value?.trim() ?? '';
-	const proxyUrl = normalizeProxyUrl(raw);
-	if (!proxyUrl) {
-		await say(
-			interaction,
-			'Proxy không đọc được',
-			'Dán theo dạng `host:port:user:pass`, `user:pass@host:port`, hoặc `http://host:port`.',
-			0xed4245,
-		);
-		return;
-	}
-
-	const probe = await testProxy(proxyUrl);
-	if (!probe.ok) {
-		await say(
-			interaction,
-			'Proxy không dùng được',
-			`Đã thử kết nối và hỏng: \`${probe.error ?? 'không rõ'}\``,
-			0xed4245,
-		);
-		return;
-	}
-
-	setAccountProxy(discordUserId, proxyUrl);
-	setPersonalProxy(account.tokenId, proxyUrl);
-	await say(
-		interaction,
-		'Đã gắn proxy riêng',
-		`Từ giờ mọi request của **${account.username}** đi qua \`${maskProxy(proxyUrl)}\` · IP ${probe.ip ?? '?'} (${probe.country ?? '?'}) · ${probe.ms}ms.`,
-		0x57f287,
-	);
 }
 
 async function handleLinkModal(interaction: GatewayInteraction): Promise<void> {
@@ -470,12 +364,6 @@ async function handleDeferredCommand(interaction: GatewayInteraction, command: C
 	}
 
 	if (command === 'proxy') {
-		const go = option(interaction, 'go');
-		if (go === 'set' || go === 'clear') {
-			await handleProxyCommand(interaction, go);
-			return;
-		}
-
 		const reload = Boolean(option(interaction, 'reload'));
 		const { proxyStatus } = await import('../core/proxies');
 		const status = await proxyStatus(reload);
@@ -619,7 +507,6 @@ export async function handleInteraction(interaction: GatewayInteraction): Promis
 		// MODAL_SUBMIT
 		if (interaction.type === 5) {
 			if (interaction.data?.custom_id === LINK_MODAL) await handleLinkModal(interaction);
-			if (interaction.data?.custom_id === PROXY_MODAL) await handleProxyModal(interaction);
 			return;
 		}
 
