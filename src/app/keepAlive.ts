@@ -10,7 +10,7 @@
 
 import http from 'node:http';
 import { authorizeUrl, exchangeAndProbe, resultPage } from './oauthProbe';
-import { finishRun, pullRun, secretMatches } from './workerBridge';
+import { finishRun, postNote, pullRun, secretMatches } from './workerBridge';
 import https from 'node:https';
 
 const PING_EVERY_MS = 3 * 60 * 1000;
@@ -85,6 +85,28 @@ export function startKeepAlive(options: KeepAliveOptions): { stop: () => void } 
 			}
 			res.writeHead(200, { 'Content-Type': 'application/json' });
 			res.end(JSON.stringify({ token: run.token, username: run.username, total: run.total }));
+			return;
+		}
+
+		if (url.pathname === '/worker/note' && req.method === 'POST') {
+			if (!secretMatches(req.headers['x-worker-key'] as string | undefined)) {
+				res.writeHead(401, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify({ error: 'unauthorized' }));
+				return;
+			}
+			let raw = '';
+			for await (const chunk of req) raw += chunk;
+			let payload: Record<string, unknown> = {};
+			try {
+				payload = JSON.parse(raw) as Record<string, unknown>;
+			} catch {
+				res.writeHead(400, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify({ error: 'body không phải JSON' }));
+				return;
+			}
+			const result = await postNote(String(payload.run_id ?? ''), String(payload.text ?? ''));
+			res.writeHead(result.ok ? 200 : 404, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify(result));
 			return;
 		}
 

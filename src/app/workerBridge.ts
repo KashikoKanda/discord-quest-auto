@@ -50,6 +50,18 @@ export function dropRun(runId: string): void {
 	runs.delete(runId);
 }
 
+/** Job báo một dòng tiến trình (ví dụ số quest sẽ làm) mà không kết thúc phiên. */
+export async function postNote(runId: string, text: string): Promise<{ ok: boolean; message: string }> {
+	const run = runs.get(runId);
+	if (!run) return { ok: false, message: 'run không tồn tại' };
+	try {
+		await sendChannelMessage(run.channelId, { content: text.slice(0, 1800) });
+		return { ok: true, message: 'đã gửi' };
+	} catch (error) {
+		return { ok: false, message: (error as Error).message };
+	}
+}
+
 export interface RunReport {
 	run_id: string;
 	status: 'done' | 'failed';

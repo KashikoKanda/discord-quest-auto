@@ -1,12 +1,10 @@
 import { QuestWorker } from '../worker';
-import { fetchDiscordQuests, getDiscordProfile } from '../api/client';
-import { tokenIdFor } from '../core/config';
 import { logger } from '../core/logger';
 import type { CommandName, GatewayInteraction } from './interface';
 import { editOriginal, EPHEMERAL, replyInteraction } from './rest';
 import { handleHiddenButton, isHiddenButton } from './hiddenView';
 import { linkAccount } from './store';
-import { createRun, dispatchRun } from './workerBridge';
+import { createRun, dispatchRun, dropRun } from './workerBridge';
 
 export const commandDefs = [
 	{
@@ -125,73 +123,49 @@ async function handleQuestModal(interaction: GatewayInteraction): Promise<void> 
 		return;
 	}
 
-	let profile: Awaited<ReturnType<typeof getDiscordProfile>>;
-	try {
-		profile = await getDiscordProfile(token, tokenIdFor(token));
-	} catch {
-		await say(
-			interaction,
-			'Token không dùng được',
-			'Discord từ chối token này. Lấy token mới rồi thử lại.',
-			0xed4245,
-		);
-		return;
-	}
-
-	const username = profile.user?.username ?? 'không rõ';
-	const account = linkAccount(discordUserId, token, username, profile.user?.id ?? '');
-	QuestWorker.registerToken(account.tokenId, token, false);
-
-	// Đếm quest trước khi giao việc: 0 quest thì không có gì để chạy.
-	const { quests } = await fetchDiscordQuests(token, account.tokenId).catch(() => ({ quests: [] }));
-	const open = quests.filter((quest) => {
-		const shape = quest as Record<string, unknown>;
-		const completed = Boolean((shape.user_status as Record<string, unknown> | undefined)?.completed_at);
-		const claimed = Boolean((shape.user_status as Record<string, unknown> | undefined)?.claimed_at);
-		return !completed && !claimed;
-	});
-
-	if (open.length === 0) {
-		await editOriginal(interaction.token, {
-			embeds: [embed(`Quest · ${username}`, 'Hết quest. Tài khoản này không còn quest nào để làm.', 0x57f287)],
-		}).catch(() => null);
-		return;
-	}
-
+	// Không xác thực token ở đây: mọi request mang token phải đi từ MỘT nơi duy nhất.
+	// Bot chỉ giữ token trong RAM rồi giao job; runner tự kiểm tra, tự đếm quest và tự chạy.
+	const username = profileFromToken(token);
+	const account = linkAccount(discordUserId, token, username, '');
 	const channelId = String((interaction as unknown as { channel_id?: string }).channel_id ?? '');
+
 	const run = createRun({
 		token,
 		tokenId: account.tokenId,
 		username,
 		channelId,
-		total: open.length,
+		total: 0,
 	});
 
 	const dispatched = await dispatchRun(run);
 	if (!dispatched.ok) {
-		// Không đẩy được job thì chạy ngay trong bot để người dùng không bị kẹt.
 		await editOriginal(interaction.token, {
 			embeds: [
 				embed(
-					`Quest · ${username}`,
-					`Sẽ làm ${open.length} quest · không đẩy được sang GitHub (${dispatched.error ?? 'lỗi'}), chạy trực tiếp trong bot.`,
-					0xfaa61a,
+					'Không gửi được job',
+					`GitHub từ chối (${dispatched.error ?? 'lỗi'}). Chưa có request nào mang token của bạn đi cả.`,
+					0xed4245,
 				),
 			],
 		}).catch(() => null);
-		await streamRun(interaction, account.tokenId);
+		dropRun(run.runId);
 		return;
 	}
 
 	await editOriginal(interaction.token, {
 		embeds: [
 			embed(
-				`Quest · ${username}`,
-				`Sẽ làm ${open.length} quest. Job đã gửi sang GitHub Actions, chạy xong bot sẽ báo trong kênh này.`,
+				'Đã giao cho GitHub Actions',
+				'Runner sẽ tự kiểm tra token, đếm quest rồi báo lại trong kênh này: 0 quest thì báo hết, còn thì báo sẽ làm bao nhiêu quest.',
 				0x5865f2,
 			),
 		],
 	}).catch(() => null);
+}
+
+/** Nhãn tạm cho tài khoản trước khi runner đọc được username thật. */
+function profileFromToken(token: string): string {
+	return `token ${token.slice(-4)}`;
 }
 
 export async function handleInteraction(interaction: GatewayInteraction): Promise<void> {
@@ -241,5 +215,3 @@ export async function handleInteraction(interaction: GatewayInteraction): Promis
 		logger.error(`Lỗi xử lý tương tác: ${(error as Error).message}`);
 	}
 }
-
-export { tokenIdFor };

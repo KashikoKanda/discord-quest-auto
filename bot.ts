@@ -352,9 +352,27 @@ async function main(): Promise<void> {
 		const { fetchDiscordQuests } = await import('./src/api/client');
 		const { Quest } = await import('./src/quests/quest');
 
-		logger.header(`Quest của @${session.user.username}`, session.isVerified ? '' : 'chưa ở server bắt buộc');
 		const { quests } = await fetchDiscordQuests(session.token, session.tokenId);
 		const list = quests.map((q) => Quest.create(q));
+
+		// --json: chỉ in dữ liệu máy đọc, để workflow đếm quest trước khi chạy.
+		if (has('json')) {
+			logger.plain(
+				JSON.stringify(
+					{
+						username: session.user.username,
+						open: list.filter((q) => q.isOpen()).length,
+						waiting: list.filter((q) => q.isCompleted() && !q.isClaimed()).length,
+						total: list.length,
+					},
+					null,
+					2,
+				),
+			);
+			return;
+		}
+
+		logger.header(`Quest của @${session.user.username}`, session.isVerified ? '' : 'chưa ở server bắt buộc');
 		logger.info(
 			`${list.filter((q) => q.isOpen()).length} quest cần làm · ${list.filter((q) => q.isCompleted() && !q.isClaimed()).length} chờ nhận`,
 		);

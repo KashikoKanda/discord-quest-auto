@@ -59,8 +59,39 @@ jobs:
           printf '%s' "$TOKEN" > "$RUNNER_TEMP/token"
           echo "đã nhận token cho run $RUN_ID"
 
+      - name: Kiểm tra token và đếm quest
+        id: count
+        run: |
+          set -uo pipefail
+          TOKEN=$(cat "$RUNNER_TEMP/token")
+          COUNT=$(npx tsx bot.ts list --token="$TOKEN" --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["open"])' 2>/dev/null || echo "err")
+          if [ "$COUNT" = "err" ]; then
+            echo "::error::Token không dùng được từ runner này."
+            curl -fsS -X POST -H "x-worker-key: $WORKER_SECRET" -H 'Content-Type: application/json' \
+              -d "{\"run_id\":\"$RUN_ID\",\"status\":\"failed\",\"quests_done\":0,\"note\":\"Token không dùng được từ runner (Discord từ chối).\"}" \
+              "$BOT_URL/worker/report" || true
+            exit 1
+          fi
+          echo "open=$COUNT" >> "$GITHUB_OUTPUT"
+          if [ "$COUNT" = "0" ]; then
+            NOTE="Hết quest. Tài khoản này không còn quest nào để làm."
+          else
+            NOTE="Sẽ làm $COUNT quest."
+          fi
+          curl -fsS -X POST -H "x-worker-key: $WORKER_SECRET" -H 'Content-Type: application/json' \
+            -d "{\"run_id\":\"$RUN_ID\",\"text\":\"$NOTE\"}" "$BOT_URL/worker/note" || true
+          if [ "$COUNT" = "0" ]; then
+            curl -fsS -X POST -H "x-worker-key: $WORKER_SECRET" -H 'Content-Type: application/json' \
+              -d "{\"run_id\":\"$RUN_ID\",\"status\":\"done\",\"quests_done\":0,\"quests_total\":0,\"note\":\"Không có quest nào để làm.\"}" \
+              "$BOT_URL/worker/report" || true
+            rm -f "$RUNNER_TEMP/token"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
       - name: Chạy quest
         id: run
+        if: steps.count.outputs.skip != '1'
         run: |
           set -uo pipefail
           mkdir -p logs
@@ -70,7 +101,7 @@ jobs:
           echo "status=$STATUS" >> "$GITHUB_OUTPUT"
 
       - name: Đếm kết quả
-        id: count
+        id: done
         if: always()
         run: |
           set -uo pipefail
@@ -82,7 +113,7 @@ jobs:
         run: |
           set -uo pipefail
           STATUS=${{ steps.run.outputs.status }}
-          DONE=${{ steps.count.outputs.done }}
+          DONE=${{ steps.done.outputs.done }}
           if [ "${STATUS:-1}" = "0" ]; then STATE=done; else STATE=failed; fi
           NOTE=$(tail -n 3 logs/quest.log 2>/dev/null | tr '\n' ' ' | cut -c1-600 || true)
           curl -fsS -X POST -H "x-worker-key: $WORKER_SECRET" -H 'Content-Type: application/json' \
