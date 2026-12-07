@@ -1,17 +1,4 @@
-export type CommandName =
-	| 'help'
-	| 'link'
-	| 'login'
-	| 'qr'
-	| 'unlink'
-	| 'quests'
-	| 'hidden'
-	| 'proxy'
-	| 'run'
-	| 'stop'
-	| 'claim'
-	| 'status'
-	| 'auto';
+export type CommandName = 'quest';
 
 export interface CommandOption {
 	name: string;
