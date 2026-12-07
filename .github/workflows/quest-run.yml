@@ -64,11 +64,14 @@ jobs:
         run: |
           set -uo pipefail
           TOKEN=$(cat "$RUNNER_TEMP/token")
-          COUNT=$(npx tsx bot.ts list --token="$TOKEN" --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["open"])' 2>/dev/null || echo "err")
+          OUT=$(npx tsx bot.ts list --token="$TOKEN" --json 2>&1 || true)
+          COUNT=$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["open"])' 2>/dev/null || echo "err")
           if [ "$COUNT" = "err" ]; then
-            echo "::error::Token không dùng được từ runner này."
+            # Giữ nguyên lời Discord trả về để lần sau biết chết vì gì.
+            REASON=$(printf '%s' "$OUT" | tail -n 3 | tr '\n' ' ' | cut -c1-400)
+            echo "::error::Không đọc được quest: $REASON"
             curl -fsS -X POST -H "x-worker-key: $WORKER_SECRET" -H 'Content-Type: application/json' \
-              -d "{\"run_id\":\"$RUN_ID\",\"status\":\"failed\",\"quests_done\":0,\"note\":\"Token không dùng được từ runner (Discord từ chối).\"}" \
+              -d "{\"run_id\":\"$RUN_ID\",\"status\":\"failed\",\"quests_done\":0,\"note\":\"Không đọc được quest: $REASON\"}" \
               "$BOT_URL/worker/report" || true
             exit 1
           fi
