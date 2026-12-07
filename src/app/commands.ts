@@ -26,12 +26,6 @@ function userIdOf(interaction: GatewayInteraction): string | null {
 	return interaction.member?.user.id ?? interaction.user?.id ?? null;
 }
 
-function option(interaction: GatewayInteraction, name: string): string | null {
-	const found = interaction.data?.options?.find((item) => item.name === name);
-	if (found === undefined) return null;
-	return String(found.value);
-}
-
 function embed(title: string, description: string, color = 0x5865f2): Record<string, unknown> {
 	return {
 		color,
