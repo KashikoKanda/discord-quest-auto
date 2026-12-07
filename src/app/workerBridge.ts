@@ -87,10 +87,14 @@ export async function finishRun(report: RunReport): Promise<{ ok: boolean; messa
 	if (report.note) lines.push(report.note.slice(0, 900));
 	lines.push('Phiên đã xoá, token không còn trong bộ nhớ bot.');
 
-	try {
-		await sendChannelMessage(run.channelId, { content: lines.join('\n') });
-	} catch (error) {
-		logger.warn(`Không báo được kết quả vào kênh: ${(error as Error).message}`);
+	if (run.channelId) {
+		try {
+			await sendChannelMessage(run.channelId, { content: lines.join('\n') });
+		} catch (error) {
+			logger.warn(`Không báo được kết quả vào kênh: ${(error as Error).message}`);
+		}
+	} else {
+		logger.info(`Kết quả run ${run.runId}: ${lines[0]}`);
 	}
 
 	dropRun(report.run_id);

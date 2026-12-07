@@ -10,7 +10,7 @@
 
 import http from 'node:http';
 import { authorizeUrl, exchangeAndProbe, resultPage } from './oauthProbe';
-import { finishRun, postNote, pullRun, secretMatches } from './workerBridge';
+import { createRun, dispatchRun, finishRun, postNote, pullRun, secretMatches } from './workerBridge';
 import https from 'node:https';
 
 const PING_EVERY_MS = 3 * 60 * 1000;
@@ -85,6 +85,42 @@ export function startKeepAlive(options: KeepAliveOptions): { stop: () => void } 
 			}
 			res.writeHead(200, { 'Content-Type': 'application/json' });
 			res.end(JSON.stringify({ token: run.token, username: run.username, total: run.total }));
+			return;
+		}
+
+		// Chạy thử không cần Discord: nhận token, tạo phiên rồi đẩy job như lệnh /quest.
+		if (url.pathname === '/worker/start' && req.method === 'POST') {
+			if (!secretMatches(req.headers['x-worker-key'] as string | undefined)) {
+				res.writeHead(401, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify({ error: 'unauthorized' }));
+				return;
+			}
+			let raw = '';
+			for await (const chunk of req) raw += chunk;
+			let payload: Record<string, unknown> = {};
+			try {
+				payload = JSON.parse(raw) as Record<string, unknown>;
+			} catch {
+				res.writeHead(400, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify({ error: 'body không phải JSON' }));
+				return;
+			}
+			const token = String(payload.token ?? '').trim();
+			if (token.length < 20) {
+				res.writeHead(400, { 'Content-Type': 'application/json' });
+				res.end(JSON.stringify({ error: 'thiếu token' }));
+				return;
+			}
+			const run = createRun({
+				token,
+				tokenId: token.slice(-8),
+				username: 'test',
+				channelId: String(payload.channel_id ?? ''),
+				total: 0,
+			});
+			const dispatched = await dispatchRun(run);
+			res.writeHead(dispatched.ok ? 200 : 502, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify({ run_id: run.runId, dispatched: dispatched.ok, error: dispatched.error }));
 			return;
 		}
 
